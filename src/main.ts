@@ -1,81 +1,71 @@
-import { TaskManager } from './services/TaskManager';
+import * as fs from 'fs/promises';
+import {buildAccessLogChain} from './chain/chains/AccessLogChain';
+import {buildTransactionChain} from './chain/chains/TransactionChain';
+import {buildSystemErrorChain} from './chain/chains/SystemErrorChain';
+import {ProcessingMediator} from './mediator/ProcessingMediator';
+import {AccessLogWriter} from './mediator/writers/AccessLogWriter';
+import {TransactionWriter} from './mediator/writers/TransactionWriter';
+import {ErrorLogWriter} from './mediator/writers/ErrorLogWriter';
+import {RejectedWriter} from './mediator/writers/RejectedWriter';
+import {DataRecord} from './models/DataRecord';
 
-const manager = new TaskManager();
+const handlerMap = {
+  access_log: buildAccessLogChain,
+  transaction: buildTransactionChain,
+  system_error: buildSystemErrorChain,
+};
 
-// Додаємо нову задачу
-const taskId = manager.addTask({
-    title: 'Завершити домашнє завдання',
-    priority: 'high'
-});
+async function main() {
+  try {
+    await fs.mkdir('src/output', {recursive: true});
 
-console.log('--- Після додавання задачі ---');
-console.log(manager.getTasks());
+    const data = await fs.readFile('src/data/records.json', 'utf8');
+    const records: DataRecord[] = JSON.parse(data);
 
-// Оновлюємо задачу
-manager.updateTask(taskId, {
-    title: 'Завершити складне домашнє завдання',
-    priority: 'medium'
-});
+    const accessLogWriter = new AccessLogWriter();
+    const transactionWriter = new TransactionWriter();
+    const errorLogWriter = new ErrorLogWriter();
+    const rejectedWriter = new RejectedWriter();
 
-console.log('--- Після оновлення задачі ---');
-console.log(manager.getTasks());
+    const mediator = new ProcessingMediator(
+      accessLogWriter,
+      transactionWriter,
+      errorLogWriter,
+      rejectedWriter
+    );
 
-// Позначаємо задачу як виконану
-manager.completeTask(taskId, true);
+    let totalRecords = 0;
+    let successfulRecords = 0;
+    let rejectedRecords = 0;
 
-console.log('--- Після позначення як виконаної ---');
-console.log(manager.getTasks());
+    for (const record of records) {
+      totalRecords++;
 
-// Видаляємо задачу
-manager.removeTask(taskId);
+      try {
+        const handler = handlerMap[record.type];
+        if (!handler) {
+          throw new Error(`Unknown record type: ${record.type}`);
+        }
 
-console.log('--- Після видалення задачі ---');
-console.log(manager.getTasks());
+        const chain = handler();
+        const processedRecord = chain.handle(record);
+        mediator.onSuccess(processedRecord);
+        successfulRecords++;
+      } catch (error: any) {
+        mediator.onRejected(record, error.message);
+        rejectedRecords++;
+      }
+    }
 
-// Скасовуємо видалення
-manager.undo();
+    await mediator.finalize();
 
-console.log('--- Після undo видалення ---');
-console.log(manager.getTasks());
+    console.log(`[INFO] Завантажено записів: ${totalRecords}`);
+    console.log(`[INFO] Успішно оброблено: ${successfulRecords}`);
+    console.log(`[WARN] Відхилено з помилками: ${rejectedRecords}`);
+    console.log(`[INFO] Звіт збережено у директорії output/`);
+  } catch (error: any) {
+    console.error('[ERROR] Не вдалося обробити записи:', error.message);
+  }
+}
 
-// Скасовуємо зміну статусу (completed)
-manager.undo();
-
-console.log('--- Після undo виконання задачі ---');
-console.log(manager.getTasks());
-
-// Скасовуємо оновлення задачі
-manager.undo();
-
-console.log('--- Після undo оновлення задачі ---');
-console.log(manager.getTasks());
-
-// Скасовуємо додавання задачі
-manager.undo();
-
-console.log('--- Після undo додавання задачі ---');
-console.log(manager.getTasks());
-
-// Відновлюємо додавання задачі
-manager.redo();
-
-console.log('--- Після redo додавання задачі ---');
-console.log(manager.getTasks());
-
-// Відновлюємо оновлення задачі
-manager.redo();
-
-console.log('--- Після redo оновлення задачі ---');
-console.log(manager.getTasks());
-
-// Відновлюємо зміну статусу
-manager.redo();
-
-console.log('--- Після redo виконання задачі ---');
-console.log(manager.getTasks());
-
-// Відновлюємо видалення задачі
-manager.redo();
-
-console.log('--- Після redo видалення задачі ---');
-console.log(manager.getTasks()); 
+main();

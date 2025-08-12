@@ -1,80 +1,140 @@
-# TODO-застосунок з патерном Команда
+# Система обробки даних з патернами проектування
 
-Консольний TODO-застосунок, що демонструє реалізацію патерну **Команда** (Command Pattern) з підтримкою операцій **undo/redo**.
+Система для обробки JSON записів різних типів з використанням патернів **Chain
+of Responsibility** та **Mediator**.
 
-## Як реалізований патерн Команда
+## Реалізовані патерни
 
-### Основні компоненти
+### Chain of Responsibility (Ланцюжок відповідальностей)
 
-1. **Command Interface** (`Command.ts`)
-   - Визначає базовий інтерфейс з методами `execute()`, `undo()`, `redo()`
+Кожен тип запису обробляється через власний ланцюжок валідаторів:
 
-2. **Abstract Command** (`AbstractCommand.ts`)
-   - Базова реалізація команди з методом `redo()`, що викликає `execute()`
+```
+AccessLog: TimestampParser → UserIdValidator → IpValidator
+Transaction: TimestampParser → AmountParser → CurrencyNormalizer
+SystemError: TimestampParser → LevelValidator → MessageTrimmer
+```
 
-3. **Конкретні команди**:
-   - `AddTaskCommand` - додавання нової задачі
-   - `RemoveTaskCommand` - видалення задачі
-   - `UpdateTaskCommand` - оновлення полів задачі
-   - `CompleteTaskCommand` - зміна статусу виконання
+**Переваги:**
 
-4. **Command History** (`CommandHistory.ts`)
-   - Зберігає історію виконаних команд
-   - Керує індексом поточної позиції для undo/redo
+- Кожен handler відповідає за одну конкретну валідацію
+- Легко додавати нові validator-и в ланцюжок
+- Порядок обробки чітко визначений
 
-5. **Invoker** (`TaskManager.ts`)
-   - Приймає запити від клієнта
-   - Створює відповідні команди та передає їх в `CommandHistory`
+### Mediator (Посередник)
+
+`ProcessingMediator` централізує збереження результатів:
+
+```
+ProcessingMediator
+├── AccessLogWriter → access_logs.json
+├── TransactionWriter → transactions.csv
+├── ErrorLogWriter → errors.jsonl
+└── RejectedWriter → rejected.jsonl
+```
+
+**Переваги:**
+
+- Централізоване управління записом у файли
+- Writer-и не знають один про одного
+- Легко змінювати формати виводу
+
+## Структура проєкту
+
+```
+src/
+├── data/records.json           # Вхідні дані
+├── chain/                      # Chain of Responsibility
+│   ├── AbstractHandler.ts      # Базовий клас
+│   ├── handlers/               # Конкретні validator-и
+│   └── chains/                 # Побудова ланцюжків
+├── mediator/                   # Mediator pattern
+│   ├── ProcessingMediator.ts   # Центральний посередник
+│   └── writers/                # Writer-и для різних форматів
+├── models/DataRecord.ts        # Типи даних
+├── output/                     # Вихідні файли
+└── main.ts                     # Точка входу
+```
 
 ## Як запускати проєкт
 
-### Вимоги
-- Node.js (версія 14+)
-- TypeScript
+### Встановлення
 
-### Встановлення залежностей
 ```bash
-npm install typescript ts-node
+# Клонувати репозиторій
+git clone <repository-url>
+cd data-processing-system
+
+# Встановити залежності
+npm install
 ```
 
 ### Запуск
+
 ```bash
+# Запустити обробку
+npm start
+
+# Або напряму через ts-node
 npx ts-node src/main.ts
 ```
 
-### Структура проєкту
+### Результат
+
 ```
-src/
-├── commands/           # Команди для операцій над задачами
-│   ├── Command.ts
-│   ├── AbstractCommand.ts
-│   ├── CommandHistory.ts
-│   ├── AddTaskCommand.ts
-│   ├── RemoveTaskCommand.ts
-│   ├── UpdateTaskCommand.ts
-│   └── CompleteTaskCommand.ts
-├── models/            # Моделі даних
-│   ├── Task.ts
-│   └── TaskList.ts
-├── services/          # Сервіси бізнес-логіки
-│   └── TaskManager.ts
-└── main.ts           # Точка входу та демонстрація
+[INFO] Завантажено записів: 19
+[INFO] Успішно оброблено: 6
+[WARN] Відхилено з помилками: 13
+[INFO] Звіт збережено у директорії output/
 ```
 
-## Як працює механізм undo/redo
+Вихідні файли:
 
-### Збереження стану
+- `output/access_logs.json` - Валідні access log записи
+- `output/transactions.csv` - Валідні транзакції у CSV форматі
+- `output/errors.jsonl` - Валідні системні помилки у JSONL форматі
+- `output/rejected.jsonl` - Всі відхилені записи з описом помилок
 
-Кожна команда зберігає необхідну інформацію для відкату:
+## Як додати новий тип запису
 
-- **AddTaskCommand**: зберігає створену задачу для видалення при undo
-- **RemoveTaskCommand**: зберігає видалену задачу для відновлення при undo
-- **UpdateTaskCommand**: зберігає повну копію старого стану задачі
-- **CompleteTaskCommand**: зберігає попередній статус `completed`
+Для додавання нового типу (наприклад, `user_activity`) потрібно:
 
-### Історія команд
+1. **Додати тип у `DataRecord.ts`:**
 
-`CommandHistory` підтримує:
-- **Масив команд**: `commands[]` - всі виконані команди
-- **Поточний індекс**: `currentIndex` - позиція в історії
+   ```typescript
+   export type RecordType =
+     | 'access_log'
+     | 'transaction'
+     | 'system_error'
+     | 'user_activity';
 
+   export interface UserActivityRecord extends BaseRecord {
+     type: 'user_activity';
+     action: string;
+     duration: number;
+   }
+   ```
+
+2. **Створити handler-и** у `chain/handlers/` (наприклад, `ActionValidator.ts`,
+   `DurationValidator.ts`)
+
+3. **Створити ланцюжок** у `chain/chains/UserActivityChain.ts`:
+
+   ```typescript
+   export function buildUserActivityChain(): AbstractHandler {
+     const ts = new TimestampParser();
+     const action = new ActionValidator();
+     ts.setNext(action);
+     return ts;
+   }
+   ```
+
+4. **Створити writer** у `mediator/writers/UserActivityWriter.ts`
+
+5. **Додати у `main.ts`:**
+   - Імпорт ланцюжка та writer-а
+   - Додати у `handlerMap`
+   - Додати writer у медіатор
+
+Готово! Новий тип автоматично оброблятиметься через ланцюжок та зберігатиметься
+у файл.
